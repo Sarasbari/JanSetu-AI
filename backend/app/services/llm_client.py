@@ -22,6 +22,8 @@ class ExtractedDraft(BaseModel):
     extracted_summary: str
     confidence: float = Field(ge=0.0, le=1.0)
     detected_language: str = "en"
+    llm_provider: str = "deterministic"
+    llm_model: str = "keyword-rules"
 
 
 def _deterministic_fallback(
@@ -66,6 +68,8 @@ def _deterministic_fallback(
         extracted_summary=masked_text[:180],
         confidence=0.91 if best_cat else 0.65,
         detected_language=language or "en",
+        llm_provider="deterministic",
+        llm_model="keyword-rules",
     )
 
 
@@ -107,7 +111,7 @@ def extract_grievance_draft(
         try:
             from groq import Groq
 
-            client = Groq(api_key=settings.groq_api_key)
+            client = Groq(api_key=settings.groq_api_key, timeout=20.0)
             for _attempt in range(2):
                 resp = client.chat.completions.create(
                     model=settings.groq_chat_model,
@@ -120,6 +124,8 @@ def extract_grievance_draft(
                 )
                 content = resp.choices[0].message.content or "{}"
                 parsed = ExtractedDraft.model_validate(json.loads(content))
+                parsed.llm_provider = "groq"
+                parsed.llm_model = settings.groq_chat_model
                 return parsed, redacted_types
         except Exception as exc:
             logger.warning("Groq extraction failed, falling back to Gemini: %s", exc)
@@ -128,14 +134,20 @@ def extract_grievance_draft(
     if settings.gemini_api_key.strip():
         try:
             from google import genai
+            from google.genai import types
 
-            client = genai.Client(api_key=settings.gemini_api_key)
+            client = genai.Client(
+                api_key=settings.gemini_api_key,
+                http_options=types.HttpOptions(timeout=20000),
+            )
             resp = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=f"{system_prompt}\n\n{user_prompt}",
             )
             raw_json = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip())
             parsed = ExtractedDraft.model_validate(json.loads(raw_json))
+            parsed.llm_provider = "gemini"
+            parsed.llm_model = "gemini-2.5-flash"
             return parsed, redacted_types
         except Exception as exc:
             logger.warning("Gemini extraction failed, using deterministic fallback: %s", exc)

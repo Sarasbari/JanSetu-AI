@@ -180,7 +180,10 @@ async def verify_before_after_images(
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=settings.gemini_api_key)
+            client = genai.Client(
+                api_key=settings.gemini_api_key,
+                http_options=types.HttpOptions(timeout=20000),
+            )
             prompt = (
                 f"Compare these Before and After civic work photos for grievance '{grievance.normalized_en_text}'. "
                 "State whether the issue appears resolved in 2 concise sentences."

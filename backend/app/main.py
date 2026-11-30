@@ -1,7 +1,8 @@
 import logging
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -12,6 +13,7 @@ from app.api.routes_citizen import router as citizen_router
 from app.api.routes_officer import router as officer_router
 from app.config import settings
 from app.db import Base, SessionLocal, engine
+from app.db.session import ensure_schema_columns
 from app.services.csv_loader import HISTORY_RECORDS, ingest_all_csvs
 from app.services.rag_store import get_rag_store
 
@@ -26,6 +28,7 @@ logger = logging.getLogger("jansetu")
 async def lifespan(_app: FastAPI):
     """Create DB tables, ingest CSVs, and ensure ChromaDB index is populated on boot."""
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     db = SessionLocal()
     try:
         counts = ingest_all_csvs(db)
@@ -55,6 +58,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_process_time_header(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+    return response
 
 app.include_router(citizen_router, prefix="/api/v1")
 app.include_router(officer_router, prefix="/api/v1")

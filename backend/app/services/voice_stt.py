@@ -20,7 +20,7 @@ def transcribe_audio_bytes(audio_bytes: bytes, filename: str) -> dict[str, str]:
     try:
         from groq import Groq
 
-        client = Groq(api_key=settings.groq_api_key)
+        client = Groq(api_key=settings.groq_api_key, timeout=20.0)
         transcription = client.audio.transcriptions.create(
             file=(filename or "audio.webm", audio_bytes),
             model="whisper-large-v3-turbo",
