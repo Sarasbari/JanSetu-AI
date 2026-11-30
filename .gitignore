@@ -34,3 +34,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Local QA & audit artifacts
+tests/verification/
+VERIFICATION_REPORT.md
+production-readiness-plan.md
