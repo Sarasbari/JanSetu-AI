@@ -1,8 +1,13 @@
+import hashlib
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import chromadb
+import numpy as np
+from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+from chromadb.utils.embedding_functions import register_embedding_function
 
 from app.config import settings
 
@@ -12,6 +17,67 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_CHROMA_DIR = BACKEND_DIR / "chroma_db"
 HISTORY_COLLECTION = "grievance_history"
 ACTIVE_COLLECTION = "active_grievances"
+_TOKEN_RE = re.compile(r"[a-z0-9]+", re.ASCII)
+
+
+@register_embedding_function
+class LightweightHashEmbeddingFunction(EmbeddingFunction[Documents]):
+    """Zero-download, <5 MiB signed feature-hashing embedder (avoids ONNX/512 MiB OOM)."""
+
+    def __init__(self, dim: int = 384) -> None:
+        self.dim = dim
+
+    @staticmethod
+    def name() -> str:
+        return "jansetu_lightweight_hash_v1"
+
+    def get_config(self) -> dict[str, Any]:
+        return {"dim": self.dim}
+
+    @staticmethod
+    def build_from_config(config: dict[str, Any]) -> "LightweightHashEmbeddingFunction":
+        return LightweightHashEmbeddingFunction(dim=int(config.get("dim", 384)))
+
+    def default_space(self) -> str:
+        return "cosine"
+
+    def supported_spaces(self) -> list[str]:
+        return ["cosine", "l2", "ip"]
+
+    def _add_feature(self, vec: np.ndarray, feature: str, weight: float) -> None:
+        digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+        h = int.from_bytes(digest, "little")
+        idx = h % self.dim
+        sign = 1.0 if ((h >> 32) & 1) == 0 else -1.0
+        vec[idx] += sign * weight
+
+    def __call__(self, input: Documents) -> Embeddings:
+        vectors: list[list[float]] = []
+        for doc in input:
+            vec = np.zeros(self.dim, dtype=np.float32)
+            cleaned = " ".join((doc or "").strip().lower().split())
+            tokens = _TOKEN_RE.findall(cleaned)
+
+            for tok in tokens:
+                self._add_feature(vec, f"w:{tok}", 2.0)
+                if len(tok) >= 4:
+                    for i in range(len(tok) - 3):
+                        self._add_feature(vec, f"c4:{tok[i : i + 4]}", 1.0)
+
+            for i in range(len(tokens) - 1):
+                self._add_feature(vec, f"b:{tokens[i]}_{tokens[i + 1]}", 1.5)
+
+            if not tokens and cleaned:
+                for i in range(max(1, len(cleaned) - 2)):
+                    self._add_feature(vec, f"raw:{cleaned[i : i + 3]}", 1.0)
+
+            norm = float(np.linalg.norm(vec))
+            if norm > 0.0:
+                vec /= norm
+            else:
+                vec[0] = 1.0
+            vectors.append(vec.tolist())
+        return vectors
 
 
 class RagStore:
@@ -20,15 +86,26 @@ class RagStore:
     def __init__(self, persist_dir: Path | None = None) -> None:
         self.persist_dir = persist_dir or settings.resolved_chroma_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
+        self.embedding_fn = LightweightHashEmbeddingFunction()
         self.client = chromadb.PersistentClient(path=str(self.persist_dir))
-        self.history_col = self.client.get_or_create_collection(
-            name=HISTORY_COLLECTION,
-            metadata={"hnsw:space": "cosine"},
-        )
-        self.active_col = self.client.get_or_create_collection(
-            name=ACTIVE_COLLECTION,
-            metadata={"hnsw:space": "cosine"},
-        )
+        self.history_col = self._get_or_create_collection(HISTORY_COLLECTION)
+        self.active_col = self._get_or_create_collection(ACTIVE_COLLECTION)
+
+    def _get_or_create_collection(self, name: str):
+        try:
+            return self.client.get_or_create_collection(
+                name=name,
+                metadata={"hnsw:space": "cosine"},
+                embedding_function=self.embedding_fn,
+            )
+        except ValueError:
+            logger.warning("Recreating Chroma collection '%s' after embedding function change.", name)
+            self.client.delete_collection(name)
+            return self.client.get_or_create_collection(
+                name=name,
+                metadata={"hnsw:space": "cosine"},
+                embedding_function=self.embedding_fn,
+            )
 
     def index_history_if_empty(self, records: list[dict[str, Any]], force_rebuild: bool = False) -> int:
         """Index historical grievances on boot if collection is empty (Render cold-start guard)."""
@@ -39,10 +116,7 @@ class RagStore:
 
         if force_rebuild and existing > 0:
             self.client.delete_collection(HISTORY_COLLECTION)
-            self.history_col = self.client.get_or_create_collection(
-                name=HISTORY_COLLECTION,
-                metadata={"hnsw:space": "cosine"},
-            )
+            self.history_col = self._get_or_create_collection(HISTORY_COLLECTION)
 
         valid_records = [r for r in records if r.get("history_id") and r.get("description")]
         if not valid_records:

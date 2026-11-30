@@ -110,15 +110,17 @@ def seed_departments(
     db: Session, csv_path: Path, mapping: dict[str, Any], *, commit: bool = True
 ) -> int:
     rows = _read_normalized_csv(csv_path, mapping["department_directory"], "department_directory")
+    existing = {d.id: d for d in db.query(Department).all()}
     seeded = 0
     for r in rows:
         dept_id = r.get("department_id", "")
         if not dept_id:
             continue
-        dept = db.get(Department, dept_id)
+        dept = existing.get(dept_id)
         if dept is None:
             dept = Department(id=dept_id, name=r.get("department_name", dept_id))
             db.add(dept)
+            existing[dept_id] = dept
         dept.name = r.get("department_name", dept.name)
         dept.officer_name = r.get("officer_name") or f"{dept.name} - Duty Officer"
         dept.officer_email = r.get("officer_email", "")
@@ -138,12 +140,13 @@ def seed_categories(
     db: Session, csv_path: Path, mapping: dict[str, Any], *, commit: bool = True
 ) -> int:
     rows = _read_normalized_csv(csv_path, mapping["grievance_category_master"], "grievance_category_master")
+    existing = {c.id: c for c in db.query(Category).all()}
     seeded = 0
     for r in rows:
         cat_id = r.get("category_id", "")
         if not cat_id:
             continue
-        cat = db.get(Category, cat_id)
+        cat = existing.get(cat_id)
         if cat is None:
             cat = Category(
                 id=cat_id,
@@ -151,6 +154,7 @@ def seed_categories(
                 department_id=r.get("department_id", "D001"),
             )
             db.add(cat)
+            existing[cat_id] = cat
         cat.name = r.get("category_name") or cat.name
         cat.parent_category = r.get("parent_category", "")
         cat.department_id = r.get("department_id") or cat.department_id
