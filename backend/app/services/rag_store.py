@@ -4,6 +4,8 @@ from typing import Any
 
 import chromadb
 
+from app.config import settings
+
 logger = logging.getLogger("jansetu.rag_store")
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -15,8 +17,8 @@ ACTIVE_COLLECTION = "active_grievances"
 class RagStore:
     """ChromaDB persistent vector store for historical RAG and duplicate detection."""
 
-    def __init__(self, persist_dir: Path = DEFAULT_CHROMA_DIR) -> None:
-        self.persist_dir = persist_dir
+    def __init__(self, persist_dir: Path | None = None) -> None:
+        self.persist_dir = persist_dir or settings.resolved_chroma_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
         self.client = chromadb.PersistentClient(path=str(self.persist_dir))
         self.history_col = self.client.get_or_create_collection(

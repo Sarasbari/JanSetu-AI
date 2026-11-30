@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db.models import Category, Department
 
 logger = logging.getLogger("jansetu.csv_loader")
@@ -15,6 +16,11 @@ logger = logging.getLogger("jansetu.csv_loader")
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_MAPPING_PATH = BACKEND_DIR / "config" / "csv_mapping.json"
 DEFAULT_DATA_DIR = BACKEND_DIR / "data"
+
+
+def get_data_dir() -> Path:
+    """Return active data directory (overridable via settings.data_dir for safe QA/tests)."""
+    return settings.resolved_data_dir
 
 PRIORITY_TO_SEVERITY = {
     "CRITICAL": 5,
@@ -100,8 +106,11 @@ def _read_normalized_csv(
         return rows
 
 
-def seed_departments(db: Session, csv_path: Path, mapping: dict[str, Any]) -> int:
+def seed_departments(
+    db: Session, csv_path: Path, mapping: dict[str, Any], *, commit: bool = True
+) -> int:
     rows = _read_normalized_csv(csv_path, mapping["department_directory"], "department_directory")
+    seeded = 0
     for r in rows:
         dept_id = r.get("department_id", "")
         if not dept_id:
@@ -116,13 +125,20 @@ def seed_departments(db: Session, csv_path: Path, mapping: dict[str, Any]) -> in
         dept.escalation_email = r.get("escalation_email") or dept.officer_email
         dept.taluka_scope = r.get("taluka_scope", "")
         dept.webhook_url = r.get("webhook_url", "")
-    db.commit()
-    logger.info("Seeded %d departments from %s", len(rows), csv_path.name)
-    return len(rows)
+        seeded += 1
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    logger.info("Seeded %d departments from %s", seeded, csv_path.name)
+    return seeded
 
 
-def seed_categories(db: Session, csv_path: Path, mapping: dict[str, Any]) -> int:
+def seed_categories(
+    db: Session, csv_path: Path, mapping: dict[str, Any], *, commit: bool = True
+) -> int:
     rows = _read_normalized_csv(csv_path, mapping["grievance_category_master"], "grievance_category_master")
+    seeded = 0
     for r in rows:
         cat_id = r.get("category_id", "")
         if not cat_id:
@@ -152,9 +168,13 @@ def seed_categories(db: Session, csv_path: Path, mapping: dict[str, Any]) -> int
         auto_allowed = _parse_bool(r.get("auto_resolve_allowed", False))
         cat.auto_resolve_allowed = False if cat.is_sensitive else auto_allowed
         cat.standard_sop = r.get("standard_sop", "")
-    db.commit()
-    logger.info("Seeded %d categories from %s", len(rows), csv_path.name)
-    return len(rows)
+        seeded += 1
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    logger.info("Seeded %d categories from %s", seeded, csv_path.name)
+    return seeded
 
 
 def load_history_and_compute_p90(
@@ -219,13 +239,22 @@ def load_history_and_compute_p90(
 
 def ingest_all_csvs(
     db: Session,
-    data_dir: Path = DEFAULT_DATA_DIR,
+    data_dir: Path | None = None,
     mapping_path: Path = DEFAULT_MAPPING_PATH,
+    *,
+    commit: bool = True,
 ) -> dict[str, int]:
+    active_dir = data_dir or get_data_dir()
     mapping = load_csv_mapping(mapping_path)
-    dept_count = seed_departments(db, data_dir / "department_directory.csv", mapping)
-    cat_count = seed_categories(db, data_dir / "grievance_category_master.csv", mapping)
-    history, p90 = load_history_and_compute_p90(data_dir / "mock_grievance_history.csv", mapping)
+    dept_count = seed_departments(
+        db, active_dir / "department_directory.csv", mapping, commit=commit
+    )
+    cat_count = seed_categories(
+        db, active_dir / "grievance_category_master.csv", mapping, commit=commit
+    )
+    history, p90 = load_history_and_compute_p90(
+        active_dir / "mock_grievance_history.csv", mapping
+    )
     return {
         "departments": dept_count,
         "categories": cat_count,
