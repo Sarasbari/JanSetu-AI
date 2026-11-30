@@ -453,15 +453,21 @@ export function CitizenPortal({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <a
-                href={selectedTicket.langfuse_trace_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B365D] hover:underline"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                View AI Trace (Langfuse)
-              </a>
+              {selectedTicket.langfuse_trace_status === "LIVE" && selectedTicket.langfuse_trace_url ? (
+                <a
+                  href={selectedTicket.langfuse_trace_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B365D] hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  View AI Trace (Langfuse)
+                </a>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-500">
+                  AI Trace: {selectedTicket.langfuse_trace_status || "UNAVAILABLE"}
+                </span>
+              )}
 
               {(selectedTicket.status === "AUTO_RESOLVED" || selectedTicket.status === "RESOLVED") && (
                 <button

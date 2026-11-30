@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { GitMerge, MapPin, RefreshCw, Upload, Webhook } from "lucide-react";
 import { api } from "../api/client";
 import type { ClusterItem, SlaAnalytics, WebhookOutboxItem } from "../types";
@@ -180,8 +180,8 @@ export function AdminView() {
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
               {webhooks.map((w) => (
-                <>
-                  <tr key={w.id} className="hover:bg-slate-50">
+                <Fragment key={w.id}>
+                  <tr className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono font-semibold text-[#1B365D]">{w.ref_id}</td>
                     <td className="px-4 py-3 font-mono">{w.event_type}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{w.target_url}</td>
@@ -203,7 +203,7 @@ export function AdminView() {
                     </td>
                   </tr>
                   {expandedWebhookId === w.id && (
-                    <tr key={`${w.id}-json`} className="bg-[#F8FAFC]">
+                    <tr className="bg-[#F8FAFC]">
                       <td colSpan={5} className="px-4 py-3">
                         <pre className="overflow-x-auto rounded border border-[#E2E8F0] bg-white p-3 font-mono text-[11px] text-slate-800">
                           {JSON.stringify(w.payload_json, null, 2)}
@@ -211,7 +211,7 @@ export function AdminView() {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>

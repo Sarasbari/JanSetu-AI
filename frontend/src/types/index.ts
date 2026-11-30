@@ -58,6 +58,7 @@ export interface Grievance {
   resolution_text: string;
   langfuse_trace_id: string;
   langfuse_trace_url: string;
+  langfuse_trace_status?: "LIVE" | "UNAVAILABLE" | "ERROR" | string;
   dispute_count: number;
   created_at: string;
   updated_at: string;
@@ -76,6 +77,8 @@ export interface DraftResponse {
   extracted_summary: string;
   confidence: number;
   detected_language: string;
+  llm_provider?: string;
+  llm_model?: string;
 }
 
 export interface CategoryItem {

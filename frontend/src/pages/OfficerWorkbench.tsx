@@ -178,15 +178,21 @@ export function OfficerWorkbench() {
                     {selected.department_name} · {selected.category_name} · Taluka: {selected.taluka}
                   </p>
                 </div>
-                <a
-                  href={selected.langfuse_trace_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1B365D] hover:bg-slate-100"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Open Langfuse Trace
-                </a>
+                {selected.langfuse_trace_status === "LIVE" && selected.langfuse_trace_url ? (
+                  <a
+                    href={selected.langfuse_trace_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1B365D] hover:bg-slate-100"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Open Langfuse Trace
+                  </a>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-slate-500">
+                    AI Trace: {selected.langfuse_trace_status || "UNAVAILABLE"}
+                  </span>
+                )}
               </div>
 
               {/* Citizen Text */}
