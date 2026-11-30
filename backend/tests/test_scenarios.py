@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.config import settings
 from app.db.models import Base
 from app.db.session import get_db
 from app.main import app
@@ -14,6 +16,12 @@ from app.services.rag_store import RagStore
 
 @pytest.fixture()
 def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tmp_data_dir = tmp_path / "data"
+    tmp_data_dir.mkdir(parents=True, exist_ok=True)
+    for csv_file in DEFAULT_DATA_DIR.glob("*.csv"):
+        shutil.copy2(csv_file, tmp_data_dir / csv_file.name)
+    monkeypatch.setattr(settings, "data_dir", str(tmp_data_dir))
+
     engine = create_engine(
         f"sqlite:///{tmp_path / 'scenarios.db'}",
         connect_args={"check_same_thread": False},
@@ -22,7 +30,7 @@ def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     SessionTest = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
     with SessionTest() as db:
-        ingest_all_csvs(db)
+        ingest_all_csvs(db, data_dir=tmp_data_dir)
 
     rag = RagStore(persist_dir=tmp_path / "chroma_scenarios")
     rag.index_history_if_empty(HISTORY_RECORDS[:60])
@@ -78,7 +86,11 @@ def test_scenario_1_routine_multilingual_and_scenario_4_dispute(api_client: Test
     assert ticket["policy_locked"] is False
     assert len(ticket["rag_evidence"]) == 5
     assert any(a["actor"] == "AI_SYSTEM" for a in ticket["audit_logs"])
-    assert ticket["langfuse_trace_id"].startswith("lf_trace_") or len(ticket["langfuse_trace_id"]) > 0
+    assert ticket["langfuse_trace_status"] in {"LIVE", "UNAVAILABLE", "ERROR"}
+    if ticket["langfuse_trace_status"] == "LIVE":
+        assert ticket["langfuse_trace_url"].startswith("http")
+    else:
+        assert ticket["langfuse_trace_url"] == ""
 
     outbox = api_client.get("/api/v1/webhooks/outbox").json()
     assert any(w["ref_id"] == ticket["ref_id"] and w["status"] == "MOCK_DELIVERED" for w in outbox)
@@ -155,36 +167,65 @@ def test_scenario_3_duplicate_burst_zero_drop_and_sla(api_client: TestClient) ->
 
 
 def test_scenario_5_csv_hotswap(api_client: TestClient) -> None:
-    cat_csv_path = DEFAULT_DATA_DIR / "grievance_category_master.csv"
+    cat_csv_path = settings.resolved_data_dir / "grievance_category_master.csv"
     original_bytes = cat_csv_path.read_bytes()
-    try:
-        extra_row = (
-            "\nC999,Emergency Flood,Flash flood drainage block,D003,Sanitation Department,"
-            "Duty Officer,0.1667,False,False,CRITICAL,True,Emergency SOP\n"
-        )
-        modified_bytes = original_bytes + extra_row.encode("utf-8")
+    extra_row = (
+        "\nC999,Emergency Flood,Flash flood drainage block,D003,Sanitation Department,"
+        "Duty Officer,0.1667,False,False,CRITICAL,True,Emergency SOP\n"
+    )
+    modified_bytes = original_bytes + extra_row.encode("utf-8")
 
-        res = api_client.post(
-            "/api/v1/admin/ingest-csv",
-            data={"dataset_type": "grievance_category_master"},
-            files={"file": ("grievance_category_master.csv", modified_bytes, "text/csv")},
-        )
-        assert res.status_code == 200
-        assert res.json()["counts"]["categories"] == 31
+    res = api_client.post(
+        "/api/v1/admin/ingest-csv",
+        data={"dataset_type": "grievance_category_master"},
+        files={"file": ("grievance_category_master.csv", modified_bytes, "text/csv")},
+    )
+    assert res.status_code == 200
+    assert res.json()["counts"]["categories"] == 31
 
-        submit_res = api_client.post(
-            "/api/v1/grievances/submit",
-            json={
-                "raw_text": "Flash flood drainage block in Ward 2",
-                "normalized_en_text": "Flash flood drainage block in Ward 2",
-                "extracted_summary": "Flash flood drainage block",
-                "language": "en",
-                "taluka": "Bhokar",
-                "category_id": "C999",
-                "llm_confidence": 0.95,
-            },
-        )
-        assert submit_res.status_code == 200
-        assert submit_res.json()["category_id"] == "C999"
-    finally:
-        cat_csv_path.write_bytes(original_bytes)
+    submit_res = api_client.post(
+        "/api/v1/grievances/submit",
+        json={
+            "raw_text": "Flash flood drainage block in Ward 2",
+            "normalized_en_text": "Flash flood drainage block in Ward 2",
+            "extracted_summary": "Flash flood drainage block",
+            "language": "en",
+            "taluka": "Bhokar",
+            "category_id": "C999",
+            "llm_confidence": 0.95,
+        },
+    )
+    assert submit_res.status_code == 200
+    assert submit_res.json()["category_id"] == "C999"
+
+
+def test_csv_hotswap_invalid_rollback_and_summary_pii_masking(api_client: TestClient) -> None:
+    # 1. Invalid CSV upload must fail with 400 and preserve existing categories
+    bad_res = api_client.post(
+        "/api/v1/admin/ingest-csv",
+        data={"dataset_type": "grievance_category_master"},
+        files={"file": ("bad.csv", b"foo,bar\n1,2\n", "text/csv")},
+    )
+    assert bad_res.status_code == 400
+    cats = api_client.get("/api/v1/categories").json()
+    assert len(cats) == 30
+
+    # 2. extracted_summary containing phone/email/Aadhaar must be masked before storage/serialization
+    res = api_client.post(
+        "/api/v1/grievances/submit",
+        json={
+            "raw_text": "Harassment at office",
+            "normalized_en_text": "Harassment at office",
+            "extracted_summary": "Call 9876543210 or mail citizen@example.com Aadhaar 1234 5678 9012",
+            "language": "en",
+            "taluka": "Nanded",
+            "category_id": "C026",
+            "llm_confidence": 0.95,
+        },
+    )
+    assert res.status_code == 200
+    ticket = res.json()
+    assert "9876543210" not in ticket["extracted_summary"]
+    assert "citizen@example.com" not in ticket["extracted_summary"]
+    assert "1234 5678 9012" not in ticket["extracted_summary"]
+    assert "[REDACTED_PHONE]" in ticket["extracted_summary"]

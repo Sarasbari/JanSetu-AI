@@ -129,3 +129,27 @@ def test_langgraph_pipeline_prompt_injection_and_zero_drop(tmp_path: Path) -> No
         assert u2 - u1 < 1.0  # Logarithmic damping prevents spam dominance
     finally:
         db.close()
+
+
+def test_langfuse_trace_meta_no_synthetic_url_on_missing_or_error(monkeypatch) -> None:
+    from app.agent.graph import _LANGFUSE_AUTH_CACHE, _resolve_trace_meta
+    from app.config import settings
+
+    _LANGFUSE_AUTH_CACHE.clear()
+    monkeypatch.setattr(settings, "langfuse_public_key", "")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "")
+    tid, turl, tstatus = _resolve_trace_meta()
+    assert tid == ""
+    assert turl == ""
+    assert tstatus == "UNAVAILABLE"
+
+    monkeypatch.setattr(settings, "langfuse_public_key", "pk-invalid")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "sk-invalid")
+    monkeypatch.setattr(
+        "app.agent.graph.get_langfuse_client",
+        lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    tid2, turl2, tstatus2 = _resolve_trace_meta()
+    assert tid2 == ""
+    assert turl2 == ""
+    assert tstatus2 == "ERROR"

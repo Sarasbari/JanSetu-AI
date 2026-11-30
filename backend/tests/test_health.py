@@ -8,3 +8,4 @@ def test_health_check() -> None:
     res = client.get("/health")
     assert res.status_code == 200
     assert res.json() == {"status": "ok", "service": "jansetu-ai-backend"}
+    assert float(res.headers["x-process-time-ms"]) >= 0.0
