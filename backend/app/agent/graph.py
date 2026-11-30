@@ -1,6 +1,5 @@
 import logging
 import os
-import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 
@@ -73,6 +72,10 @@ class GrievanceState(TypedDict, total=False):
     resolution_text: str
     trace_id: str
     trace_url: str
+    trace_status: str
+
+
+_LANGFUSE_AUTH_CACHE: dict[tuple[str, str], bool] = {}
 
 
 def _generate_ref_id(db: Session) -> str:
@@ -84,24 +87,37 @@ def _generate_ref_id(db: Session) -> str:
     return candidate
 
 
-def _resolve_trace_meta() -> tuple[str, str]:
-    trace_id = f"lf_trace_{uuid.uuid4().hex[:12]}"
-    host = settings.langfuse_host.rstrip("/")
-    trace_url = f"{host}/trace/{trace_id}"
-    if get_langfuse_client is not None and settings.langfuse_public_key.strip():
-        try:
-            lf = get_langfuse_client()
-            current_id = lf.get_current_trace_id()
-            if current_id:
-                trace_id = current_id
-                lf.set_current_trace_as_public()
-                trace_url = lf.get_trace_url(trace_id=trace_id) or f"{host}/trace/{trace_id}"
-        except Exception:
-            pass
-    return trace_id, trace_url
+def _resolve_trace_meta() -> tuple[str, str, str]:
+    """Resolve verified Langfuse trace metadata without synthesizing unverified URLs."""
+    pub = settings.langfuse_public_key.strip()
+    sec = settings.langfuse_secret_key.strip()
+    host = settings.langfuse_host.strip().rstrip("/")
+    if not pub or not sec or get_langfuse_client is None:
+        return "", "", "UNAVAILABLE"
+
+    try:
+        lf = get_langfuse_client()
+        cache_key = (pub, host)
+        if cache_key not in _LANGFUSE_AUTH_CACHE:
+            _LANGFUSE_AUTH_CACHE[cache_key] = bool(lf.auth_check())
+        if not _LANGFUSE_AUTH_CACHE[cache_key]:
+            return "", "", "ERROR"
+
+        current_id = lf.get_current_trace_id()
+        if not current_id:
+            return "", "", "ERROR"
+
+        lf.set_current_trace_as_public()
+        trace_url = lf.get_trace_url(trace_id=current_id) or ""
+        if not trace_url:
+            return current_id, "", "ERROR"
+        return current_id, trace_url, "LIVE"
+    except Exception as exc:
+        logger.warning("Langfuse trace resolution failed: %s", exc)
+        return "", "", "ERROR"
 
 
-@observe(name="jansetu_grievance_pipeline")
+@observe(name="jansetu_grievance_pipeline", capture_input=False, capture_output=False)
 def run_grievance_pipeline(
     db: Session,
     *,
@@ -118,7 +134,7 @@ def run_grievance_pipeline(
 ) -> Grievance:
     """Execute the 5-node LangGraph triage pipeline and persist Grievance + AuditLog + Webhook."""
     store = rag_store or get_rag_store()
-    trace_id, trace_url = _resolve_trace_meta()
+    trace_id, trace_url, trace_status = _resolve_trace_meta()
 
     category = db.get(Category, category_id)
     if category is None:
@@ -127,13 +143,16 @@ def run_grievance_pipeline(
         raise ValueError("No categories seeded in database.")
 
     # Node 1: Intake & PII Masking
+    @observe(name="node_intake_extract", capture_input=False, capture_output=False)
     def node_intake(state: GrievanceState) -> GrievanceState:
         masked, _ = mask_pii(state["raw_text"])
         norm_masked, _ = mask_pii(state["normalized_en_text"] or masked)
+        summary_masked, _ = mask_pii(state.get("extracted_summary") or norm_masked[:180])
         return {
             **state,
             "masked_text": masked,
             "normalized_en_text": norm_masked,
+            "extracted_summary": summary_masked,
             "citizen_name_masked": mask_name(citizen_name),
             "citizen_contact_hash": hash_contact(reporter_contact),
             "department_id": category.department_id,
@@ -141,6 +160,7 @@ def run_grievance_pipeline(
         }
 
     # Node 2: Historical RAG + Zero-Drop Geo-Time Duplicate Check
+    @observe(name="node_rag_and_cluster", capture_input=False, capture_output=False)
     def node_rag_and_cluster(state: GrievanceState) -> GrievanceState:
         rag_matches = store.query_similar_history(
             query_text=state["normalized_en_text"],
@@ -166,6 +186,7 @@ def run_grievance_pipeline(
         }
 
     # Node 3: Deterministic Policy-as-Code Gate
+    @observe(name="node_policy_gate", capture_input=False, capture_output=False)
     def node_policy_gate(state: GrievanceState) -> GrievanceState:
         gate = evaluate_policy_gate(
             category=category,
@@ -183,6 +204,7 @@ def run_grievance_pipeline(
         }
 
     # Node 4: Empirical P90 SLA & Anti-Brigading Priority
+    @observe(name="node_sla_and_priority", capture_input=False, capture_output=False)
     def node_sla_and_priority(state: GrievanceState) -> GrievanceState:
         open_depth = (
             db.query(Grievance)
@@ -220,6 +242,7 @@ def run_grievance_pipeline(
         }
 
     # Node 5: Action Dispatch, DB Commit & Immutable AI_SYSTEM Audit
+    @observe(name="node_dispatch_and_audit", capture_input=False, capture_output=False)
     def node_dispatch_and_audit(state: GrievanceState) -> GrievanceState:
         ref_id = _generate_ref_id(db)
         dept = assign_department(db, category)
@@ -260,6 +283,7 @@ def run_grievance_pipeline(
             resolution_text=state["resolution_text"],
             langfuse_trace_id=trace_id,
             langfuse_trace_url=trace_url,
+            langfuse_trace_status=trace_status,
             dispute_count=0,
         )
         db.add(grievance)
@@ -348,8 +372,15 @@ def run_grievance_pipeline(
             "llm_confidence": llm_confidence,
             "trace_id": trace_id,
             "trace_url": trace_url,
+            "trace_status": trace_status,
         }
     )
+
+    if trace_status == "LIVE" and get_langfuse_client is not None:
+        try:
+            get_langfuse_client().flush()
+        except Exception:
+            pass
 
     result = db.get(Grievance, final_state["ref_id"])
     assert result is not None

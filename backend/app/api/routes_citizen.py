@@ -69,20 +69,24 @@ def intake_draft(
         taluka=payload.taluka,
         db=db,
     )
+    norm_masked, _ = mask_pii(draft.normalized_en_text)
+    summary_masked, _ = mask_pii(draft.extracted_summary)
     dept = db.get(Department, draft.suggested_department_id)
     cat = db.get(Category, draft.suggested_category_id)
     return DraftIntakeResponse(
         masked_text=masked_text,
         redacted_pii_types=redacted_types,
-        normalized_en_text=draft.normalized_en_text,
+        normalized_en_text=norm_masked,
         suggested_category_id=cat.id if cat else draft.suggested_category_id,
         suggested_category=cat.name if cat else draft.suggested_category_name,
         suggested_department_id=dept.id if dept else draft.suggested_department_id,
         suggested_department=dept.name if dept else draft.suggested_department_id,
         taluka=payload.taluka or draft.taluka,
-        extracted_summary=draft.extracted_summary,
+        extracted_summary=summary_masked,
         confidence=draft.confidence,
         detected_language=draft.detected_language,
+        llm_provider=draft.llm_provider,
+        llm_model=draft.llm_model,
     )
 
 

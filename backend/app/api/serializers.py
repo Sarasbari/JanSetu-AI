@@ -59,6 +59,7 @@ def serialize_grievance(db: Session, g: Grievance, include_logs: bool = True) ->
         resolution_text=g.resolution_text,
         langfuse_trace_id=g.langfuse_trace_id,
         langfuse_trace_url=g.langfuse_trace_url,
+        langfuse_trace_status=g.langfuse_trace_status or "UNAVAILABLE",
         dispute_count=g.dispute_count,
         created_at=g.created_at,
         updated_at=g.updated_at,

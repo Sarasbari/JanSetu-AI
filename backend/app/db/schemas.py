@@ -29,6 +29,8 @@ class DraftIntakeResponse(BaseModel):
     extracted_summary: str
     confidence: float
     detected_language: str
+    llm_provider: str = "deterministic"
+    llm_model: str = "keyword-rules"
 
 
 class GrievanceSubmitRequest(BaseModel):
@@ -83,6 +85,7 @@ class GrievanceResponse(BaseModel):
     resolution_text: str
     langfuse_trace_id: str
     langfuse_trace_url: str
+    langfuse_trace_status: str = "UNAVAILABLE"
     dispute_count: int
     created_at: datetime
     updated_at: datetime

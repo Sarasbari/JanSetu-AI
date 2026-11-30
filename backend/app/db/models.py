@@ -82,6 +82,7 @@ class Grievance(Base):
     resolution_text: Mapped[str] = mapped_column(Text, default="")
     langfuse_trace_id: Mapped[str] = mapped_column(String(128), default="")
     langfuse_trace_url: Mapped[str] = mapped_column(String(500), default="")
+    langfuse_trace_status: Mapped[str] = mapped_column(String(32), default="UNAVAILABLE")
     dispute_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
