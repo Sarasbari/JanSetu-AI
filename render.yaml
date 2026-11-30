@@ -23,3 +23,7 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: PII_HASH_SALT
+        generateValue: true
+      - key: WEBHOOK_HMAC_SECRET
+        generateValue: true

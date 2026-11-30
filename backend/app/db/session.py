@@ -9,8 +9,25 @@ class Base(DeclarativeBase):
     """SQLAlchemy 2.0 declarative base."""
 
 
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
+def normalize_database_url(url: str) -> str:
+    """Normalize postgres:// / postgresql:// URIs to postgresql+psycopg:// for SQLAlchemy 2.0."""
+    cleaned = url.strip()
+    if cleaned.startswith("postgres://"):
+        return cleaned.replace("postgres://", "postgresql+psycopg://", 1)
+    if cleaned.startswith("postgresql://"):
+        return cleaned.replace("postgresql://", "postgresql+psycopg://", 1)
+    return cleaned
+
+
+db_url = normalize_database_url(settings.database_url)
+is_sqlite = db_url.startswith("sqlite")
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+engine = create_engine(
+    db_url,
+    connect_args=connect_args,
+    pool_pre_ping=not is_sqlite,
+    future=True,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=Session)
 
 
