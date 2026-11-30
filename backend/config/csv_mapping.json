@@ -1,0 +1,37 @@
+{
+  "grievance_category_master": {
+    "category_id": ["category_id", "id", "cat_id", "code"],
+    "category_name": ["subcategory", "category_name", "category", "grievance_type", "name"],
+    "parent_category": ["category", "parent_category", "domain"],
+    "department_id": ["responsible_department_id", "department_id", "dept_id", "department", "assigned_dept"],
+    "sla_hours": ["sla_hours", "sla", "resolution_sla_hours", "target_hours"],
+    "sla_days": ["sla_days", "target_days"],
+    "severity_base": ["severity_base", "default_priority", "severity", "priority_weight", "base_severity"],
+    "is_sensitive": ["sensitive", "is_sensitive", "requires_human", "hard_lock"],
+    "identity_hiding": ["identity_hiding", "anonymous_required", "hide_identity"],
+    "auto_resolve_allowed": ["auto_resolution_allowed", "auto_resolve_allowed", "auto_resolve", "allow_auto_resolve"],
+    "standard_sop": ["policy_note", "standard_sop", "sop", "resolution_template", "standard_response"]
+  },
+  "department_directory": {
+    "department_id": ["department_id", "dept_id", "id", "code"],
+    "department_name": ["department_name", "dept_name", "department", "name"],
+    "officer_name": ["officer_name", "nodal_officer", "head_name", "contact_person", "service_scope"],
+    "officer_email": ["contact_email_demo", "officer_email", "email", "nodal_email"],
+    "escalation_email": ["escalation_email", "senior_email", "escalate_to", "contact_email_demo"],
+    "taluka_scope": ["jurisdiction_mapping", "taluka_scope", "taluka", "jurisdiction", "zone"],
+    "webhook_url": ["mock_webhook_id", "webhook_url", "callback_url", "endpoint"]
+  },
+  "mock_grievance_history": {
+    "history_id": ["grievance_id", "history_id", "ticket_id", "ref_id", "id"],
+    "category_name": ["subcategory", "category_name", "category", "grievance_type"],
+    "department_id": ["department_id", "dept_id", "department"],
+    "taluka": ["broad_location_taluka", "taluka", "ward", "location", "block"],
+    "description": ["complaint_text", "description", "grievance_text", "complaint", "text", "issue"],
+    "resolution_text": ["resolution_text", "resolution", "action_taken", "remarks"],
+    "resolution_hours": ["resolution_hours", "hours_taken", "tat_hours"],
+    "sla_days": ["sla_days"],
+    "status": ["status", "final_status", "ticket_status"],
+    "created_at": ["submission_date", "created_at", "submitted_at", "date", "timestamp"],
+    "resolved_at": ["resolution_date", "resolved_at", "closed_at"]
+  }
+}
