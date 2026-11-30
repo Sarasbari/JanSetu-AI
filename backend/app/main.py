@@ -73,6 +73,19 @@ app.include_router(officer_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 
 
+@app.api_route("/", methods=["GET", "HEAD"])
+async def root_status() -> dict[str, str]:
+    """Service metadata endpoint for Render root probes and direct browser visits."""
+    return {
+        "service": "jansetu-ai-backend",
+        "status": "ok",
+        "version": "0.1.0",
+        "health": "/health",
+        "docs": "/docs",
+        "api_prefix": "/api/v1",
+    }
+
+
 @app.get("/health")
 async def health_check() -> dict[str, str]:
     """Liveness check for Render and local verification."""
